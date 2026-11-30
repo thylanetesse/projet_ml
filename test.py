@@ -1,8 +1,10 @@
 # library 
 import os
 import pandas as pd
-from sklearn.model_selection import train_test_split
+import numpy as np
 import matplotlib.pyplot as plt
+from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LogisticRegression
 
 # import
 #print(os.getcwd())
@@ -53,33 +55,117 @@ print("Taux de défaut train/test :", y_train.mean().round(3), y_test.mean().rou
 print(X_train.shape, X_test.shape) # vérif taille
 print(y_train.shape, y_test.shape)
 
-print(y_train.value_counts(normalize=True).round(3)) # vérif statif
+print(y_train.value_counts(normalize=True).round(3)) # vérif stratif
 print(y_test.value_counts(normalize=True).round(3))
 
 print(set(X_train.index) & set(X_test.index)) # pas de client dans les 2
 
 print("DEFAULT" in X_train.columns) 
 
-# question 1 : quels comportement annonce un défaut 
+# question 1
 
-train = X_train.copy()
-train["DEFAULT"] = y_train
-print(train.groupby("PAY_1")["DEFAULT"].agg(["mean", "count"]).round(3))
+colonnes_retard = pay_cols                                   # PAY_1 ... PAY_6 (statut de remboursement)
+colonnes_factures = [f"BILL_AMT{i}" for i in range(1, 7)]    # montants des relevés
+colonnes_paiements = [f"PAY_AMT{i}" for i in range(1, 7)]    # montants payés
 
-taux = pd.DataFrame({c: train.groupby(c)["DEFAULT"].mean() for c in pay_cols})
-taux.plot(marker="o")
+
+# Ajt de variables de comportement
+def ajouter_variables_comportement(base):
+    base = base.copy()
+
+    # fréquence : combien de mois en retard sur 6
+    base["NB_MOIS_RETARD"] = (base[colonnes_retard] > 0).sum(axis=1)
+
+    # gravité : plus long retard observé (-1 = pas de retard -> on ramène à 0)
+    base["RETARD_MAX"] = base[colonnes_retard].clip(lower=0).max(axis=1)
+
+    # part de la dette remboursée : total payé / total facturé (relevés positifs)
+    total_facture = base[colonnes_factures].clip(lower=0).sum(axis=1)
+    total_paye = base[colonnes_paiements].sum(axis=1)
+    base["PART_REMBOURSEE"] = np.where(total_facture > 0, total_paye / total_facture, 1.0)
+    base["PART_REMBOURSEE"] = base["PART_REMBOURSEE"].clip(upper=1.0)
+
+    # utilisation du plafond de crédit sur le dernier relevé
+    base["TAUX_UTILISATION"] = base["BILL_AMT1"].clip(lower=0) / base["LIMIT_BAL"]
+    return base
+
+X_train = ajouter_variables_comportement(X_train)
+X_test = ajouter_variables_comportement(X_test)
+
+base_exploration = X_train.copy()
+base_exploration["DEFAULT"] = y_train
+
+taux_defaut_global = y_train.mean()
+
+# Taux de défaut selon le statut de remboursement du dernier mois
+print(base_exploration.groupby("PAY_1")["DEFAULT"].agg(["mean", "count"]).round(3), "\n")
+# donc un client à jour le mois dernier fait défaut dans 13,7% des cas, avec 1 mois de retard le client fait défaut dans 34,4% des cas
+# à partir de 2mois de retard c'est 69,4% de chance que le client fasse défaut et 76,7% avec 3mois de retard
+# ensuite les effectifs sont plus faible il est plus diffile de conclure
+# => l'écart le plus grand est entre 1 et 2 mois de retard
+
+# graphqiue retard
+taux_par_mois = pd.DataFrame({
+    mois: base_exploration.groupby(mois)["DEFAULT"].mean()
+    for mois in colonnes_retard
+})
+taux_par_mois.plot(marker="o")
 plt.xlabel("Statut de remboursement (-1 = pas de retard, n = n mois de retard)")
 plt.ylabel("Taux de défaut")
+plt.title("Taux de défaut selon le statut, pour chacun des 6 mois")
+plt.axhline(taux_defaut_global, color="grey", linestyle="--")
 plt.show()
+# c'est le niveau de retard qui compte, et le dernier mois (PAY_1) est le plus discriminant
 
-train["NB_MOIS_RETARD"] = (train[pay_cols] > 0).sum(axis=1)
-train["RETARD_MAX"] = train[pay_cols].max(axis=1)
-print(train.groupby("NB_MOIS_RETARD")["DEFAULT"].agg(["mean", "count"]).round(3))
-# interprétation : un client qui n'a jms eu de retard sur 6 mois fait défaut avec 1/9 de chance,
-# si il a un seul moi s de retard c'est 1/3 cas, et avec un retard chaque moi c'est 7/10 cas
+# graphique taux de retard
+tableau_frequence = base_exploration.groupby("NB_MOIS_RETARD")["DEFAULT"].agg(["mean", "count"]).round(3)
+print("Taux de défaut selon le nombre de mois en retard")
+print(tableau_frequence, "\n")
 
+tableau_frequence["mean"].plot(kind="bar")
+plt.axhline(taux_defaut_global, color="red", linestyle="--", label="taux moyen")
+plt.xlabel("Nombre de mois en retard (sur 6)")
+plt.ylabel("Taux de défaut")
+plt.legend()
+plt.show()
+# le taux de défaut augmente avec le nombre de mois en retard 
+# de 11,5 % sans retard à 69,7 % avec un retard chaque mois
+# un seul mois de retard suffit à dépasser le taux moyen (22 %), et le plus grand saut est entre 0 et 1 mois de retard.
 
-### à continuer
+# gravité du retard, taux de défaut selon le plus long retard
+print(base_exploration.groupby("RETARD_MAX")["DEFAULT"].agg(["mean", "count"]).round(3), "\n")
+# le taux de défaut augmente avec la gravité du retard
+# 11,5% pour aucun retard, 25,1% pour 1 mois
+# puis 44% pour 2mois ce représente le double du raux moyen
+
+# part de remboursement
+for variable in ["PART_REMBOURSEE", "TAUX_UTILISATION"]:
+    tranches = pd.qcut(base_exploration[variable], q=5, duplicates="drop")
+    print(f"Taux de défaut selon {variable}")
+    print(base_exploration.groupby(tranches, observed=True)["DEFAULT"].agg(["mean", "count"]).round(3), "\n")
+
+# les client qui rembourse peu font défault dans 28,8% des cas
+# contre 14,9% des cas pour ceux qui rembourse entre 25 et 87% de leurs crédit
+# => donc le lien est décroissant
+
+# 15,2% de defaut pour un client utilise entre 1 et 13% du plafond
+# contre 27% au dela de 52%
+# plus un client utilise son plafond plus le risque de défaut augmente
+
+total_facture = X_train[colonnes_factures].clip(lower=0).sum(axis=1)
+print((total_facture == 0).sum()) 
+# nombre de client sans dette et leur taux de défaut
+
+# poids de chaque comportement
+variables_q1 = ["PAY_1", "NB_MOIS_RETARD", "PART_REMBOURSEE", "TAUX_UTILISATION"]
+modele_q1 = LogisticRegression(max_iter=1000).fit(X_train[variables_q1], y_train)
+
+rapports_de_chances = pd.Series(np.exp(modele_q1.coef_[0]), index=variables_q1).round(2)
+print("Odds ratios (> 1 : augmente le risque de défaut, < 1 : le diminue)")
+print(rapports_de_chances)
+# PAY_1 est très fortement lié au défaut
+
+### à continuer 
 
 SEUIL = 0.3  
 res = X_test[["SEX", "EDUCATION", "MARRIAGE", "AGE"]].copy()
