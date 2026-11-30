@@ -62,14 +62,14 @@ print(set(X_train.index) & set(X_test.index)) # pas de client dans les 2
 
 print("DEFAULT" in X_train.columns) 
 
+
 # question 1
 
 colonnes_retard = pay_cols                                   # PAY_1 ... PAY_6 (statut de remboursement)
 colonnes_factures = [f"BILL_AMT{i}" for i in range(1, 7)]    # montants des relevés
 colonnes_paiements = [f"PAY_AMT{i}" for i in range(1, 7)]    # montants payés
 
-
-# Ajt de variables de comportement
+# ajt de variables de comportement
 def ajouter_variables_comportement(base):
     base = base.copy()
 
@@ -165,25 +165,6 @@ print("Odds ratios (> 1 : augmente le risque de défaut, < 1 : le diminue)")
 print(rapports_de_chances)
 # PAY_1 est très fortement lié au défaut
 
-### à continuer 
+# question 2
 
-SEUIL = 0.3  
-res = X_test[["SEX", "EDUCATION", "MARRIAGE", "AGE"]].copy()
-res["reel"] = y_test
-res["pred"] = (proba_test >= SEUIL).astype(int)   # 1 = client refusé (prédit en défaut)
-res["TRANCHE_AGE"] = pd.cut(res["AGE"], bins=[20, 30, 40, 50, 80], right=False)
 
-def bilan(col):
-    def calcul(g):
-        defauts = g[g["reel"] == 1]
-        bons = g[g["reel"] == 0]
-        return pd.Series({
-            "nb_clients": len(g),
-            "defaut_reel": g["reel"].mean(),
-            "defauts_non_detectes": (defauts["pred"] == 0).mean(),
-            "bons_clients_refuses": (bons["pred"] == 1).mean(),
-        })
-    return res.groupby(col, observed=True).apply(calcul).round(3)
-
-for col in ["SEX", "TRANCHE_AGE", "EDUCATION", "MARRIAGE"]:
-    print(bilan(col), "\n")
