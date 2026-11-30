@@ -79,3 +79,25 @@ print(train.groupby("NB_MOIS_RETARD")["DEFAULT"].agg(["mean", "count"]).round(3)
 # si il a un seul moi s de retard c'est 1/3 cas, et avec un retard chaque moi c'est 7/10 cas
 
 
+### à continuer
+
+SEUIL = 0.3  
+res = X_test[["SEX", "EDUCATION", "MARRIAGE", "AGE"]].copy()
+res["reel"] = y_test
+res["pred"] = (proba_test >= SEUIL).astype(int)   # 1 = client refusé (prédit en défaut)
+res["TRANCHE_AGE"] = pd.cut(res["AGE"], bins=[20, 30, 40, 50, 80], right=False)
+
+def bilan(col):
+    def calcul(g):
+        defauts = g[g["reel"] == 1]
+        bons = g[g["reel"] == 0]
+        return pd.Series({
+            "nb_clients": len(g),
+            "defaut_reel": g["reel"].mean(),
+            "defauts_non_detectes": (defauts["pred"] == 0).mean(),
+            "bons_clients_refuses": (bons["pred"] == 1).mean(),
+        })
+    return res.groupby(col, observed=True).apply(calcul).round(3)
+
+for col in ["SEX", "TRANCHE_AGE", "EDUCATION", "MARRIAGE"]:
+    print(bilan(col), "\n")
